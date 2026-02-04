@@ -1,0 +1,1326 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
+  <title>Tap Away - NxNxN</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: #0b1020;
+      overflow: hidden;
+      touch-action: none;
+    }
+
+    #wrap {
+      position: fixed;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      background: radial-gradient(1200px 800px at 50% 20%, #223a8a 0%, #0b1020 60%, #050814 100%);
+    }
+
+    canvas {
+      display: block;
+      border-radius: 22px;
+      box-shadow: 0 18px 60px rgba(0, 0, 0, .45);
+    }
+
+    #hud {
+      position: fixed;
+      left: 50%;
+      top: env(safe-area-inset-top, 0px);
+      transform: translateX(-50%);
+      margin-top: 10px;
+      display: grid;
+      gap: 8px;
+      justify-items: center;
+      pointer-events: none;
+      user-select: none;
+      z-index: 5;
+    }
+
+    #pill {
+      padding: 10px 12px;
+      font: 650 14px/1.2 system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+      color: rgba(255, 255, 255, .92);
+      background: rgba(0, 0, 0, .25);
+      border: 1px solid rgba(255, 255, 255, .12);
+      border-radius: 14px;
+      backdrop-filter: blur(10px);
+      letter-spacing: .2px;
+      text-align: center;
+    }
+
+    #sub {
+      display: block;
+      margin-top: 4px;
+      font-weight: 550;
+      opacity: .85;
+      font-size: 12px;
+    }
+
+    #cta {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 14px;
+      font: 800 14px/1 system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+      color: rgba(255, 255, 255, .95);
+      background: linear-gradient(180deg, rgba(255, 255, 255, .18), rgba(255, 255, 255, .08));
+      border: 1px solid rgba(255, 255, 255, .16);
+      border-radius: 999px;
+      backdrop-filter: blur(10px);
+      text-transform: uppercase;
+      letter-spacing: .8px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, .25);
+      opacity: .96;
+      animation: ctaPulse 1.3s ease-in-out infinite;
+    }
+
+    @keyframes ctaPulse {
+      0%, 100% {
+        transform: translateY(0) scale(1);
+      }
+      50% {
+        transform: translateY(-1px) scale(1.03);
+      }
+    }
+
+    #finger {
+      position: fixed;
+      left: 50%;
+      top: 62%;
+      transform: translate(-50%, -50%);
+      width: 56px;
+      height: 56px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, .14);
+      border: 1px solid rgba(255, 255, 255, .18);
+      box-shadow: 0 18px 40px rgba(0, 0, 0, .35);
+      backdrop-filter: blur(10px);
+      pointer-events: none;
+      z-index: 4;
+      display: grid;
+      place-items: center;
+      animation: fingerTap 1.1s ease-in-out infinite;
+    }
+
+    #finger::after {
+      content: "☝️";
+      font-size: 26px;
+      transform: translateY(1px);
+      filter: drop-shadow(0 8px 10px rgba(0, 0, 0, .25));
+    }
+
+    @keyframes fingerTap {
+      0%, 100% {
+        transform: translate(-50%, -50%) scale(1);
+        opacity: .9;
+      }
+      45% {
+        transform: translate(-50%, -54%) scale(1.08);
+        opacity: 1;
+      }
+      60% {
+        transform: translate(-50%, -50%) scale(.98);
+        opacity: .92;
+      }
+    }
+
+    #tapArea {
+      position: fixed;
+      inset: 0;
+      z-index: 3;
+    }
+  </style>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.161.0/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+<div id="wrap">
+  <div id="hud">
+    <div id="pill">
+      Tap a highlighted block to remove it
+      <span id="sub">Full NxNxN cube, blocks can be 2 cells but stay one piece</span>
+    </div>
+    <div id="cta">Try it</div>
+  </div>
+  <div id="finger"></div>
+  <div id="tapArea"></div>
+</div>
+
+<script type="module">
+  import * as THREE from 'three'
+
+
+  class MathUtil {
+    static clamp(v, a, b) {
+      return Math.max(a, Math.min(b, v))
+    }
+
+    static lerp(a, b, t) {
+      return a + (b - a) * t
+    }
+
+    static easeOutCubic(t) {
+      return 1 - Math.pow(1 - t, 3)
+    }
+
+    static pick(arr) {
+      return arr[Math.floor(Math.random() * arr.length)]
+    }
+  }
+
+
+  class Grid3D {
+    constructor(n) {
+      this.n = n
+      this.data = new Int32Array(n * n * n)
+    }
+
+    index(x, y, z) {
+      return x + this.n * (y + this.n * z)
+    }
+
+    inBounds(x, y, z) {
+      return x >= 0 && x < this.n && y >= 0 && y < this.n && z >= 0 && z < this.n
+    }
+
+    get(x, y, z) {
+      return this.data[this.index(x, y, z)]
+    }
+
+    set(x, y, z, v) {
+      this.data[this.index(x, y, z)] = v
+    }
+
+    clear(v = 0) {
+      this.data.fill(v)
+    }
+  }
+
+
+  class Block {
+    constructor({id, cells, dirKey, dims}) {
+      this.id = id
+      this.cells = cells // [{x,y,z}, ...] length 1 or 2
+      this.dirKey = dirKey
+      this.dims = dims // {sx, sy, sz} in cells (1 or 2 along one axis)
+      this.state = 'idle' // idle | flying | removed
+      this.valid = false
+
+      this.frameGroup = null
+      this.faceMeshes = null
+
+      this.group = new THREE.Group()
+      this.bodyMesh = null
+      this.arrowGroup = null
+
+      this.startPos = new THREE.Vector3()
+      this.endPos = new THREE.Vector3()
+      this.flyT = 0
+      this.flyDur = 0.42
+    }
+
+    centerCell() {
+      const c = {x: 0, y: 0, z: 0}
+      for (const k of this.cells) {
+        c.x += k.x
+        c.y += k.y
+        c.z += k.z
+      }
+      const inv = 1 / this.cells.length
+      c.x *= inv
+      c.y *= inv
+      c.z *= inv
+      return c
+    }
+  }
+
+
+  class LevelGenerator {
+    constructor({n, dominosChance = 0.4}) {
+      this.n = n
+      this.dominosChance = dominosChance
+      this.dirKeys = ['px', 'nx', 'py', 'ny', 'pz', 'nz']
+    }
+
+    generate() {
+      const n = this.n
+      const grid = new Grid3D(n)
+      grid.clear(0)
+
+      const blocks = []
+      let id = 1
+
+      // Greedy tiling without holes:
+      // iterate cells, place a domino if possible (based on chance), else single
+      for (let z = 0; z < n; z++) {
+        for (let y = 0; y < n; y++) {
+          for (let x = 0; x < n; x++) {
+            if (grid.get(x, y, z) !== 0) continue
+
+            const dirKey = MathUtil.pick(this.dirKeys)
+            const wantDomino = Math.random() < this.dominosChance
+
+            let cells = [{x, y, z}]
+            let dims = {sx: 1, sy: 1, sz: 1}
+
+            if (wantDomino) {
+              const candidates = []
+
+              // only positive directions to avoid double considerations and keep simple
+              if (x + 1 < n && grid.get(x + 1, y, z) === 0) candidates.push({ax: 'x', dx: 1, dy: 0, dz: 0})
+              if (y + 1 < n && grid.get(x, y + 1, z) === 0) candidates.push({ax: 'y', dx: 0, dy: 1, dz: 0})
+              if (z + 1 < n && grid.get(x, y, z + 1) === 0) candidates.push({ax: 'z', dx: 0, dy: 0, dz: 1})
+
+              if (candidates.length) {
+                const c = MathUtil.pick(candidates)
+                cells.push({x: x + c.dx, y: y + c.dy, z: z + c.dz})
+
+                if (c.ax === 'x') dims = {sx: 2, sy: 1, sz: 1}
+                if (c.ax === 'y') dims = {sx: 1, sy: 2, sz: 1}
+                if (c.ax === 'z') dims = {sx: 1, sy: 1, sz: 2}
+              }
+            }
+
+            for (const p of cells) grid.set(p.x, p.y, p.z, id)
+
+            blocks.push(new Block({id, cells, dirKey, dims}))
+            id++
+          }
+        }
+      }
+
+      return {grid, blocks}
+    }
+  }
+
+
+  class BlockFactory {
+    constructor({spacing, n, dirs}) {
+      this.spacing = spacing
+      this.n = n
+      this.dirs = dirs
+
+      this.baseWhite = new THREE.MeshStandardMaterial({color: 0xffffff, roughness: 0.65, metalness: 0.05})
+      this.baseGreen = new THREE.MeshStandardMaterial({color: 0x3cff8f, roughness: 0.6, metalness: 0.05})
+
+      this.arrowMat = new THREE.MeshStandardMaterial({
+        color: '#d463ff',
+        roughness: 0.35,
+        metalness: 0.1,
+        emissive: 0x000000,
+        emissiveIntensity: 0,
+      })
+      this.arrowMatHi = new THREE.MeshStandardMaterial({
+        color: '#d463ff',
+        roughness: 0.35,
+        // metalness: 0.1,
+        // emissive: 0x4a3a00,
+        emissiveIntensity: 0.55,
+      })
+      this.arrowMatAim = new THREE.MeshStandardMaterial({
+        color: '#fff',
+        roughness: 0.35,
+        metalness: 0.1,
+        emissive: 0x6a4a00,
+        emissiveIntensity: 0.85,
+      })
+
+      this.arrowShaftGeom = new THREE.CylinderGeometry(0.07, 0.07, 0.55, 12)
+      this.arrowHeadGeom = new THREE.ConeGeometry(0.16, 0.28, 16)
+
+      this.faceMatA = new THREE.MeshStandardMaterial({
+        color: '#10162a',
+        roughness: 0.35,
+        metalness: 0.05,
+      })
+
+      this.faceMatB = new THREE.MeshStandardMaterial({
+        color: '#0c1222',
+        roughness: 0.35,
+        metalness: 0.05,
+      })
+
+      this.neonMat = new THREE.MeshStandardMaterial({
+        color: '#00f5ff',
+        roughness: 0.2,
+        // metalness: 0.1,
+        // emissive: 0xff2bd6,
+        // emissiveIntensity: 1.25,
+      })
+
+// Thick edge radius in world units
+//       this.edgeRadius = 0.06
+//       this.edgeRadius = 0.06
+      this.edgeSize = 0.03
+      this.edgeRadialSegments = 10
+
+      this.planeGeom = new THREE.PlaneGeometry(1, 1)
+      // this.cylGeom = new THREE.CylinderGeometry(this.edgeRadius, this.edgeRadius, 1, this.edgeRadialSegments)
+      this.boxGeom = new THREE.BoxGeometry(this.edgeSize, 1, this.edgeSize)
+
+    }
+
+    buildNeonFrame(sx, sy, sz) {
+      const g = new THREE.Group()
+
+      const s = this.edgeSize
+      const t = s / 2
+
+      const hx = sx / 2
+      const hy = sy / 2
+      const hz = sz / 2
+
+      const Lx = Math.max(0.001, sx - s)
+      const Ly = Math.max(0.001, sy - s)
+      const Lz = Math.max(0.001, sz - s)
+
+      const makeEdge = (axis, length, pos) => {
+        const m = new THREE.Mesh(this.boxGeom, this.neonMat.clone())
+        m.castShadow = true
+        m.receiveShadow = false
+
+        // boxGeom = (s, 1, s), длина по локальной Y
+        m.scale.set(1, length, 1)
+
+        if (axis === 'x') m.rotation.z = Math.PI / 2
+        if (axis === 'z') m.rotation.x = Math.PI / 2
+
+        m.position.copy(pos)
+        g.add(m)
+      }
+
+      const ox = hx - t
+      const oy = hy - t
+      const oz = hz - t
+
+      // X edges
+      makeEdge('x', Lx, new THREE.Vector3(0, +oy, +oz))
+      makeEdge('x', Lx, new THREE.Vector3(0, +oy, -oz))
+      makeEdge('x', Lx, new THREE.Vector3(0, -oy, +oz))
+      makeEdge('x', Lx, new THREE.Vector3(0, -oy, -oz))
+
+      // Y edges
+      makeEdge('y', Ly, new THREE.Vector3(+ox, 0, +oz))
+      makeEdge('y', Ly, new THREE.Vector3(+ox, 0, -oz))
+      makeEdge('y', Ly, new THREE.Vector3(-ox, 0, +oz))
+      makeEdge('y', Ly, new THREE.Vector3(-ox, 0, -oz))
+
+      // Z edges
+      makeEdge('z', Lz, new THREE.Vector3(+ox, +oy, 0))
+      makeEdge('z', Lz, new THREE.Vector3(+ox, -oy, 0))
+      makeEdge('z', Lz, new THREE.Vector3(-ox, +oy, 0))
+      makeEdge('z', Lz, new THREE.Vector3(-ox, -oy, 0))
+
+      return g
+    }
+
+
+    buildFaces(sx, sy, sz, centerWorld, altToggle) {
+      const faces = {}
+
+      const mat = (altToggle ? this.faceMatA : this.faceMatB).clone()
+
+      const makeFace = (name, w, h, pos, rot) => {
+        const m = new THREE.Mesh(this.planeGeom, mat)
+        m.castShadow = true
+        m.receiveShadow = true
+        m.scale.set(w, h, 1)
+        m.position.copy(pos)
+        m.rotation.set(rot.x, rot.y, rot.z)
+        m.visible = true
+        faces[name] = m
+        return m
+      }
+
+      const hx = sx / 2
+      const hy = sy / 2
+      const hz = sz / 2
+
+      // +Y (top), -Y (bottom)
+      makeFace('py', sx, sz, centerWorld.clone().add(new THREE.Vector3(0, +hy, 0)), new THREE.Vector3(-Math.PI / 2, 0, 0))
+      makeFace('ny', sx, sz, centerWorld.clone().add(new THREE.Vector3(0, -hy, 0)), new THREE.Vector3(+Math.PI / 2, 0, 0))
+
+      // +X, -X
+      makeFace('px', sz, sy, centerWorld.clone().add(new THREE.Vector3(+hx, 0, 0)), new THREE.Vector3(0, -Math.PI / 2, 0))
+      makeFace('nx', sz, sy, centerWorld.clone().add(new THREE.Vector3(-hx, 0, 0)), new THREE.Vector3(0, +Math.PI / 2, 0))
+
+      // +Z, -Z
+      makeFace('pz', sx, sy, centerWorld.clone().add(new THREE.Vector3(0, 0, +hz)), new THREE.Vector3(0, 0, 0))
+      makeFace('nz', sx, sy, centerWorld.clone().add(new THREE.Vector3(0, 0, -hz)), new THREE.Vector3(0, Math.PI, 0))
+
+      return faces
+    }
+
+
+    cellWorldPos(x, y, z) {
+      const c = (this.n - 1) / 2
+      return new THREE.Vector3((x - c) * this.spacing, (y - c) * this.spacing, (z - c) * this.spacing)
+    }
+
+    buildArrow(dirKey) {
+      const g = new THREE.Group()
+
+      const shaft = new THREE.Mesh(this.arrowShaftGeom, this.arrowMat)
+      shaft.castShadow = true
+      const head = new THREE.Mesh(this.arrowHeadGeom, this.arrowMat)
+      head.castShadow = true
+      head.position.y = 0.38
+
+      g.add(shaft, head)
+
+      const d = this.dirs[dirKey].clone().normalize()
+      const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d)
+      g.quaternion.copy(q)
+
+      return g
+    }
+
+    buildBlockMesh(block, colorToggle) {
+      const center = block.centerCell()
+      const centerWorld = this.cellWorldPos(center.x, center.y, center.z)
+
+      const sx = block.dims.sx
+      const sy = block.dims.sy
+      const sz = block.dims.sz
+
+      block.group = new THREE.Group()
+      block.group.position.copy(centerWorld)
+
+      const frame = this.buildNeonFrame(sx, sy, sz) // <-- БЕЗ centerWorld
+      block.group.add(frame)
+
+      const faces = this.buildFacesLocal(sx, sy, sz, colorToggle) // <-- локальные
+      for (const k of Object.keys(faces)) block.group.add(faces[k])
+
+      const arrow = this.buildArrow(block.dirKey)
+      arrow.position.set(0, 0, 0)
+      block.group.add(arrow)
+
+      const pickMat = new THREE.MeshBasicMaterial({transparent: true, opacity: 0})
+      const pickMesh = new THREE.Mesh(new THREE.BoxGeometry(sx + 0.04, sy + 0.04, sz + 0.04), pickMat)
+      pickMesh.position.set(0, 0, 0)
+      pickMesh.userData.blockId = block.id
+      block.group.add(pickMesh)
+
+      block.frameGroup = frame
+      block.faceMeshes = faces
+      block.arrowGroup = arrow
+      block.group.userData.pickMesh = pickMesh
+
+      return block.group
+    }
+
+
+    buildFacesLocal(sx, sy, sz, altToggle) {
+      const faces = {}
+      const mat = (altToggle ? this.faceMatA : this.faceMatB).clone()
+
+      // (опционально) чтобы не было z-fighting
+      mat.polygonOffset = true
+      mat.polygonOffsetFactor = 1
+      mat.polygonOffsetUnits = 1
+
+      const makeFace = (name, w, h, pos, rot) => {
+        const m = new THREE.Mesh(this.planeGeom, mat)
+        m.castShadow = true
+        m.receiveShadow = true
+        m.scale.set(w, h, 1)
+        m.position.copy(pos)
+        m.rotation.set(rot.x, rot.y, rot.z)
+        m.visible = true
+        m.renderOrder = 1
+        faces[name] = m
+        return m
+      }
+
+      const hx = sx / 2
+      const hy = sy / 2
+      const hz = sz / 2
+
+      makeFace('py', sx, sz, new THREE.Vector3(0, +hy, 0), new THREE.Vector3(-Math.PI / 2, 0, 0))
+      makeFace('ny', sx, sz, new THREE.Vector3(0, -hy, 0), new THREE.Vector3(+Math.PI / 2, 0, 0))
+
+      makeFace('px', sz, sy, new THREE.Vector3(+hx, 0, 0), new THREE.Vector3(0, -Math.PI / 2, 0))
+      makeFace('nx', sz, sy, new THREE.Vector3(-hx, 0, 0), new THREE.Vector3(0, +Math.PI / 2, 0))
+
+      makeFace('pz', sx, sy, new THREE.Vector3(0, 0, +hz), new THREE.Vector3(0, 0, 0))
+      makeFace('nz', sx, sy, new THREE.Vector3(0, 0, -hz), new THREE.Vector3(0, Math.PI, 0))
+
+      return faces
+    }
+
+
+    setTone(block, tone) {
+      if (block.state !== 'idle') return
+
+      const setFrameGlow = (v) => {
+        if (!block.frameGroup) return
+        block.frameGroup.traverse(obj => {
+          if (!obj.isMesh) return
+          obj.material.emissiveIntensity = v
+          obj.material.needsUpdate = true
+        })
+      }
+
+      const setArrow = (mat) => {
+        if (!block.arrowGroup) return
+        block.arrowGroup.children.forEach(ch => ch.material = mat)
+      }
+
+      if (tone === 'blocked') {
+        setFrameGlow(0.35)
+        setArrow(this.arrowMat)
+        return
+      }
+
+      if (tone === 'aim') {
+        setFrameGlow(1.75)
+        setArrow(this.arrowMatAim)
+        return
+      }
+
+      if (tone === 'highlight') {
+        setFrameGlow(1.15)
+        setArrow(this.arrowMatHi)
+        return
+      }
+
+      setFrameGlow(0.9)
+      setArrow(this.arrowMat)
+    }
+
+  }
+
+
+  class Game {
+    constructor({cubeSize = 5, spacing = 1.05}) {
+      this.cubeSize = cubeSize
+      this.spacing = spacing
+
+      this.DIRS = {
+        px: new THREE.Vector3(1, 0, 0),
+        nx: new THREE.Vector3(-1, 0, 0),
+        py: new THREE.Vector3(0, 1, 0),
+        ny: new THREE.Vector3(0, -1, 0),
+        pz: new THREE.Vector3(0, 0, 1),
+        nz: new THREE.Vector3(0, 0, -1),
+      }
+
+      this.scene = new THREE.Scene()
+      this.scene.fog = new THREE.Fog(0x0b1020, 10, 32)
+
+      this.camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100)
+      this.baseCam = new THREE.Vector3(8.2, 7.0, 9.0)
+      this.camera.position.copy(this.baseCam)
+      this.camera.lookAt(0, 0, 0)
+
+      this.renderer = new THREE.WebGLRenderer({antialias: true, alpha: true})
+      this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
+      this.renderer.shadowMap.enabled = true
+      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
+
+      this.board = new THREE.Group()
+      this.scene.add(this.board)
+
+      this.grid = null
+      this.blocks = []
+      this.blockById = new Map()
+
+      this.factory = new BlockFactory({spacing: this.spacing, n: this.cubeSize, dirs: this.DIRS})
+      this.generator = new LevelGenerator({n: this.cubeSize, dominosChance: 0.45})
+
+      this.raycaster = new THREE.Raycaster()
+      this.ndc = new THREE.Vector2()
+
+      this.aimed = null
+      this.flying = []
+
+      this.yaw = -0.55
+      this.pitch = 0.25
+      this.dragged = false
+      this.isPointerDown = false
+      this.downPos = {x: 0, y: 0}
+      this.lastPos = {x: 0, y: 0}
+
+      this.shakeTime = 0
+      this.shakePower = 0
+      this.resetAt = -1
+      this.introPopT = 1
+
+      this.pathLine = null
+      this.pathMat = null
+      this.pathFlash = 0
+
+      this.timePrev = performance.now()
+    }
+
+    mount(dom) {
+      dom.appendChild(this.renderer.domElement)
+      this.setupLights()
+      this.setupGround()
+      this.setupPathLine()
+      this.resize()
+      window.addEventListener('resize', () => this.resize(), {passive: true})
+    }
+
+    setupLights() {
+      this.scene.add(new THREE.HemisphereLight(0xbcd3ff, 0x0b1020, 0.9))
+
+      const key = new THREE.DirectionalLight(0xffffff, 1.15)
+      key.position.set(8, 14, 8)
+      key.castShadow = true
+      key.shadow.mapSize.set(1024, 1024)
+      key.shadow.camera.near = 1
+      key.shadow.camera.far = 50
+      key.shadow.camera.left = -18
+      key.shadow.camera.right = 18
+      key.shadow.camera.top = 18
+      key.shadow.camera.bottom = -18
+      this.scene.add(key)
+
+      const rim = new THREE.DirectionalLight(0x8aa7ff, 0.55)
+      rim.position.set(-12, 7, -10)
+      this.scene.add(rim)
+
+      const ambient = new THREE.AmbientLight('#fff', 5)
+      this.scene.add(ambient)
+    }
+
+    setupGround() {
+      const ground = new THREE.Mesh(
+        new THREE.PlaneGeometry(90, 90),
+        new THREE.MeshStandardMaterial({color: 0x07102a, roughness: 1, metalness: 0}),
+      )
+      ground.rotation.x = -Math.PI / 2
+      ground.position.y = -this.cubeSize * 0.75
+      ground.receiveShadow = true
+      this.scene.add(ground)
+    }
+
+    setupPathLine() {
+      this.pathMat = new THREE.LineBasicMaterial({color: 0xffef7a, transparent: true, opacity: 0.65})
+      const geom = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()])
+      this.pathLine = new THREE.Line(geom, this.pathMat)
+      this.pathLine.visible = false
+      this.scene.add(this.pathLine)
+    }
+
+    resize() {
+      const w = window.innerWidth
+      const h = window.innerHeight
+      const targetRatio = 9 / 16
+      const r = w / h
+
+      let cw = w
+      let ch = h
+      if (r > targetRatio) {
+        ch = h
+        cw = Math.floor(h * targetRatio)
+      } else {
+        cw = w
+        ch = Math.floor(w / targetRatio)
+      }
+
+      this.renderer.setSize(cw, ch, false)
+      this.renderer.domElement.style.width = cw + 'px'
+      this.renderer.domElement.style.height = ch + 'px'
+
+      this.camera.aspect = cw / ch
+      this.camera.updateProjectionMatrix()
+    }
+
+    buildLevel() {
+      const {grid, blocks} = this.generator.generate()
+      this.grid = grid
+      this.blocks = blocks
+      this.blockById.clear()
+      for (const b of this.blocks) this.blockById.set(b.id, b)
+
+      this.board.clear()
+      let i = 0
+      for (const b of this.blocks) {
+        const mesh = this.factory.buildBlockMesh(b, (i % 2) === 0)
+        this.board.add(mesh)
+        i++
+      }
+
+      this.board.rotation.y = this.yaw
+      this.board.rotation.x = this.pitch
+
+      this.recomputeValidity()
+      this.applyHighlights(null)
+      this.updateAllFacesByEmpty()
+
+      this.pathLine.visible = false
+      this.introPopT = 0
+      this.board.scale.setScalar(0.96)
+    }
+
+    cellIsBlocked(x, y, z, selfId) {
+      const v = this.grid.get(x, y, z)
+      return v !== 0 && v !== selfId
+    }
+
+    isFreePathForBlock(block) {
+      const d = this.DIRS[block.dirKey]
+      const id = block.id
+      const n = this.grid.n
+
+      // Iterate integer cells covered by the block (1 or 2 cells in a line)
+      for (const cell of block.cells) {
+        let cx = cell.x + d.x
+        let cy = cell.y + d.y
+        let cz = cell.z + d.z
+
+        while (cx >= 0 && cx < n && cy >= 0 && cy < n && cz >= 0 && cz < n) {
+          if (this.cellIsBlocked(cx, cy, cz, id)) return false
+          cx += d.x
+          cy += d.y
+          cz += d.z
+        }
+      }
+
+      return true
+    }
+
+    recomputeValidity() {
+      for (const b of this.blocks) {
+        if (b.state !== 'idle') {
+          b.valid = false
+          continue
+        }
+        b.valid = this.isFreePathForBlock(b)
+      }
+    }
+
+    applyHighlights(aimed) {
+      for (const b of this.blocks) {
+        if (b.state !== 'idle') continue
+        this.factory.setTone(b, b.valid ? 'highlight' : 'blocked')
+      }
+      if (aimed && aimed.state === 'idle' && aimed.valid) this.factory.setTone(aimed, 'aim')
+    }
+
+    setPathLine(from, to, visible) {
+      if (!visible) {
+        this.pathLine.visible = false
+        return
+      }
+      this.pathLine.visible = true
+      this.pathLine.geometry.setFromPoints([from, to])
+      this.pathLine.geometry.attributes.position.needsUpdate = true
+    }
+
+    blockCenterWorld(block) {
+      const c = block.centerCell()
+      return this.factory.cellWorldPos(c.x, c.y, c.z)
+    }
+
+    blockExitWorld(block) {
+      const d = this.DIRS[block.dirKey]
+      const n = this.grid.n
+
+      // choose farthest cell along direction
+      let best = block.cells[0]
+      let bestDot = -Infinity
+      for (const c of block.cells) {
+        const dot = c.x * d.x + c.y * d.y + c.z * d.z
+        if (dot > bestDot) {
+          bestDot = dot
+          best = c
+        }
+      }
+
+      let cx = best.x
+      let cy = best.y
+      let cz = best.z
+
+      while (true) {
+        const nx = cx + d.x
+        const ny = cy + d.y
+        const nz = cz + d.z
+        if (!(nx >= 0 && nx < n && ny >= 0 && ny < n && nz >= 0 && nz < n)) break
+        cx = nx
+        cy = ny
+        cz = nz
+      }
+
+      const edge = this.factory.cellWorldPos(cx, cy, cz)
+      return edge.clone().addScaledVector(d, 1.6 * this.spacing)
+    }
+
+    clearOccForBlock(block) {
+      for (const c of block.cells) this.grid.set(c.x, c.y, c.z, 0)
+    }
+
+    getCanvasRect() {
+      return this.renderer.domElement.getBoundingClientRect()
+    }
+
+    setNDC(clientX, clientY) {
+      const rect = this.getCanvasRect()
+      const x = (clientX - rect.left) / rect.width
+      const y = (clientY - rect.top) / rect.height
+      this.ndc.x = x * 2 - 1
+      this.ndc.y = -(y * 2 - 1)
+    }
+
+    getPickMeshes() {
+      const arr = []
+      for (const b of this.blocks) {
+        if (b.state !== 'idle') continue
+        arr.push(b.group.userData.pickMesh)
+      }
+      return arr
+    }
+
+    pickClosestValidOnRay(clientX, clientY) {
+      this.setNDC(clientX, clientY)
+      this.raycaster.setFromCamera(this.ndc, this.camera)
+      const hits = this.raycaster.intersectObjects(this.getPickMeshes(), false)
+      if (!hits.length) return null
+
+      for (const h of hits) {
+        const id = h.object.userData.blockId
+        const b = this.blockById.get(id)
+        if (!b || b.state !== 'idle') continue
+        if (b.valid) return b
+      }
+
+      return null
+    }
+
+    updateAim(clientX, clientY) {
+      this.recomputeValidity()
+      this.aimed = this.pickClosestValidOnRay(clientX, clientY)
+
+      if (this.aimed) {
+        this.setPathLine(this.blockCenterWorld(this.aimed), this.blockExitWorld(this.aimed), true)
+      } else {
+        this.setPathLine(null, null, false)
+      }
+
+      this.applyHighlights(this.aimed)
+    }
+
+    tryRemove(block) {
+      if (!block || block.state !== 'idle') return
+
+      this.recomputeValidity()
+      if (!block.valid) {
+        this.triggerShake(0.08)
+        return
+      }
+
+      block.state = 'flying'
+      this.clearOccForBlock(block)
+      this.updateAllFacesByEmpty()
+
+      const d = this.DIRS[block.dirKey].clone().normalize()
+      block.startPos.copy(block.group.position)
+      block.endPos.copy(block.startPos).addScaledVector(d, 10.0)
+      block.flyT = 0
+
+      this.flying.push(block)
+
+      this.flashPath(block)
+      this.triggerShake(0.16)
+      this.doHaptic()
+
+      this.aimed = null
+      this.recomputeValidity()
+      this.applyHighlights(null)
+      this.setPathLine(null, null, false)
+
+      const remaining = this.blocks.filter(b => b.state !== 'removed').length
+      if (remaining <= Math.max(6, Math.floor(this.blocks.length * 0.18))) this.scheduleReset(0.7)
+    }
+
+    flashPath(block) {
+      this.setPathLine(this.blockCenterWorld(block), this.blockExitWorld(block), true)
+      this.pathFlash = 0.16
+    }
+
+    doHaptic() {
+      if (navigator.vibrate) navigator.vibrate(12)
+    }
+
+    triggerShake(power = 0.18) {
+      this.shakeTime = 0.14
+      this.shakePower = Math.max(this.shakePower, power)
+    }
+
+    scheduleReset(delaySec) {
+      if (this.resetAt > 0) return
+      this.resetAt = performance.now() + delaySec * 1000
+    }
+
+    resetIfNeeded(now) {
+      if (this.resetAt > 0 && now >= this.resetAt) {
+        this.resetAt = -1
+        this.buildLevel()
+      }
+    }
+
+    stepFlying(dt) {
+      for (let i = this.flying.length - 1; i >= 0; i--) {
+        const b = this.flying[i]
+        b.flyT += dt / b.flyDur
+        const t = MathUtil.clamp(b.flyT, 0, 1)
+        const e = MathUtil.easeOutCubic(t)
+
+        b.group.position.lerpVectors(b.startPos, b.endPos, e)
+
+        const pop = 1 + Math.sin(t * Math.PI) * 0.08
+        b.group.scale.setScalar(pop)
+        b.group.rotation.y += dt * 2.0
+        b.group.rotation.x += dt * 1.4
+
+        if (t >= 1) {
+          b.state = 'removed'
+          b.group.visible = false
+          this.flying.splice(i, 1)
+        }
+      }
+    }
+
+    stepCameraShake(dt) {
+      if (this.shakeTime > 0) {
+        this.shakeTime -= dt
+        const s = this.shakePower * (this.shakeTime / 0.14)
+        this.camera.position.x += (Math.random() - 0.5) * s
+        this.camera.position.y += (Math.random() - 0.5) * s
+        this.camera.position.z += (Math.random() - 0.5) * s
+      } else {
+        this.shakePower = 0
+        this.camera.position.x = MathUtil.lerp(this.camera.position.x, this.baseCam.x, 0.08)
+        this.camera.position.y = MathUtil.lerp(this.camera.position.y, this.baseCam.y, 0.08)
+        this.camera.position.z = MathUtil.lerp(this.camera.position.z, this.baseCam.z, 0.08)
+      }
+      this.camera.lookAt(0, 0, 0)
+    }
+
+    stepIntroPop(dt) {
+      if (this.introPopT < 1) {
+        this.introPopT = Math.min(1, this.introPopT + dt * 1.6)
+        const s = MathUtil.lerp(0.96, 1, MathUtil.easeOutCubic(this.introPopT))
+        this.board.scale.setScalar(s)
+      }
+    }
+
+    stepBoardRotation(now) {
+      const targetYaw = this.yaw + Math.sin(now * 0.00035) * 0.08
+      const targetPitch = this.pitch + Math.cos(now * 0.00028) * 0.04
+      this.board.rotation.y = MathUtil.lerp(this.board.rotation.y, targetYaw, 0.08)
+      this.board.rotation.x = MathUtil.lerp(this.board.rotation.x, targetPitch, 0.08)
+    }
+
+    stepPathFade(dt) {
+      if (this.pathFlash > 0) {
+        this.pathFlash -= dt
+        this.pathMat.opacity = MathUtil.clamp(this.pathFlash / 0.16, 0, 1) * 0.85
+      } else {
+        this.pathMat.opacity = this.aimed ? 0.55 : 0
+        if (!this.aimed) this.pathLine.visible = false
+      }
+      this.pathMat.needsUpdate = true
+    }
+
+    update(now) {
+      const dt = Math.min(0.033, (now - this.timePrev) / 1000)
+      this.timePrev = now
+
+      this.stepBoardRotation(now)
+      this.stepIntroPop(dt)
+      this.stepFlying(dt)
+      this.stepPathFade(dt)
+      this.stepCameraShake(dt)
+      this.resetIfNeeded(now)
+
+      this.renderer.render(this.scene, this.camera)
+    }
+
+    updateAllFacesByEmpty() {
+      for (const b of this.blocks) {
+        if (b.state !== 'idle') continue
+        this.updateBlockFacesByEmpty(b)
+      }
+    }
+
+    updateBlockFacesByEmpty(block) {
+      if (!block.faceMeshes) return
+
+      // по умолчанию всё закрыто (видимо)
+      for (const k of Object.keys(block.faceMeshes)) block.faceMeshes[k].visible = true
+
+      const open = this.getOpenFacesByEmpty(block)
+      for (const faceKey of open) {
+        if (block.faceMeshes[faceKey]) block.faceMeshes[faceKey].visible = false
+      }
+    }
+
+    getOpenFacesByEmpty(block) {
+      const n = this.grid.n
+      const id = block.id
+
+      const dirs = {
+        px: {dx: 1, dy: 0, dz: 0},
+        nx: {dx: -1, dy: 0, dz: 0},
+        py: {dx: 0, dy: 1, dz: 0},
+        ny: {dx: 0, dy: -1, dz: 0},
+        pz: {dx: 0, dy: 0, dz: 1},
+        nz: {dx: 0, dy: 0, dz: -1},
+      }
+
+      const isEmptyOrOut = (x, y, z) => {
+        if (x < 0 || x >= n || y < 0 || y >= n || z < 0 || z >= n) return true
+        const occ = this.grid.get(x, y, z)
+        return occ === 0
+      }
+
+      const faceIsOpen = (faceKey) => {
+        const d = dirs[faceKey]
+
+        // ВАЖНО: проверяем "наружный слой" клеток блока по этой стороне,
+        // чтобы домино учитывалось правильно.
+        for (const c of block.cells) {
+          // если у клетки есть "сосед внутри этого же блока" в сторону faceKey,
+          // то это НЕ внешняя поверхность блока — пропускаем
+          const insideX = c.x + d.dx
+          const insideY = c.y + d.dy
+          const insideZ = c.z + d.dz
+          const insideOcc = (insideX >= 0 && insideX < n && insideY >= 0 && insideY < n && insideZ >= 0 && insideZ < n)
+            ? this.grid.get(insideX, insideY, insideZ)
+            : -1
+
+          if (insideOcc === id) continue
+
+          // это внешняя клетка на этой стороне — смотрим что сразу за ней
+          const outX = c.x + d.dx
+          const outY = c.y + d.dy
+          const outZ = c.z + d.dz
+
+          if (!isEmptyOrOut(outX, outY, outZ)) return false
+        }
+
+        return true
+      }
+
+      const open = []
+      for (const k of Object.keys(dirs)) {
+        if (faceIsOpen(k)) open.push(k)
+      }
+      return open
+    }
+
+
+    isBlockSurface(block) {
+      const n = this.grid.n
+      const id = block.id
+
+      const dirs = [
+        {k: 'px', v: this.DIRS.px},
+        {k: 'nx', v: this.DIRS.nx},
+        {k: 'py', v: this.DIRS.py},
+        {k: 'ny', v: this.DIRS.ny},
+        {k: 'pz', v: this.DIRS.pz},
+        {k: 'nz', v: this.DIRS.nz},
+      ]
+
+      // If any cell has an out-of-bounds neighbor or empty neighbor in any direction => surface
+      for (const c of block.cells) {
+        for (const d of dirs) {
+          const x = c.x + d.v.x
+          const y = c.y + d.v.y
+          const z = c.z + d.v.z
+
+          if (!(x >= 0 && x < n && y >= 0 && y < n && z >= 0 && z < n)) return true
+
+          const occ = this.grid.get(x, y, z)
+          if (occ === 0) return true
+          if (occ !== 0 && occ !== id) {
+            // neighbor is different block => still counts as not open space
+            // do nothing
+          }
+        }
+      }
+
+      return false
+    }
+
+    getOpenFacesByEmpty(block) {
+      const n = this.grid.n
+      const id = block.id
+
+      const dirs = {
+        px: this.DIRS.px,
+        nx: this.DIRS.nx,
+        py: this.DIRS.py,
+        ny: this.DIRS.ny,
+        pz: this.DIRS.pz,
+        nz: this.DIRS.nz,
+      }
+
+      const open = new Set()
+
+      for (const key of Object.keys(dirs)) {
+        const d = dirs[key]
+
+        // face is open only if EVERY occupied cell sees empty/outside in that direction
+        let ok = true
+
+        for (const c of block.cells) {
+          const x = c.x + d.x
+          const y = c.y + d.y
+          const z = c.z + d.z
+
+          // outside => open for this cell
+          if (!(x >= 0 && x < n && y >= 0 && y < n && z >= 0 && z < n)) continue
+
+          const occ = this.grid.get(x, y, z)
+          // empty => open for this cell
+          if (occ === 0) continue
+          // occupied by itself also not possible here, but just in case:
+          if (occ === id) continue
+
+          // blocked by another block => face cannot be open
+          ok = false
+          break
+        }
+
+        if (ok) open.add(key)
+      }
+
+      return open
+    }
+
+
+  }
+
+
+  class InputController {
+    constructor({game, tapArea, fingerEl, ctaEl}) {
+      this.game = game
+      this.tapArea = tapArea
+      this.fingerEl = fingerEl
+      this.ctaEl = ctaEl
+
+      this.fingerHidden = false
+
+      this.bind()
+    }
+
+    hideTutorial() {
+      if (this.fingerHidden) return
+      this.fingerHidden = true
+
+      this.fingerEl.style.transition = 'opacity 260ms ease, transform 260ms ease'
+      this.ctaEl.style.transition = 'opacity 260ms ease, transform 260ms ease'
+      this.fingerEl.style.opacity = '0'
+      this.ctaEl.style.opacity = '0'
+      this.fingerEl.style.transform = 'translate(-50%, -50%) scale(.92)'
+      this.ctaEl.style.transform = 'translateY(4px) scale(.98)'
+
+      setTimeout(() => {
+        this.fingerEl.style.display = 'none'
+        this.ctaEl.style.display = 'none'
+      }, 280)
+    }
+
+    bind() {
+      this.tapArea.addEventListener('pointerdown', e => {
+        this.game.isPointerDown = true
+        this.game.dragged = false
+        this.game.downPos.x = e.clientX
+        this.game.downPos.y = e.clientY
+        this.game.lastPos.x = e.clientX
+        this.game.lastPos.y = e.clientY
+
+        this.game.updateAim(e.clientX, e.clientY)
+      }, {passive: true})
+
+      this.tapArea.addEventListener('pointermove', e => {
+        this.game.updateAim(e.clientX, e.clientY)
+
+        if (!this.game.isPointerDown) return
+
+        const dx = e.clientX - this.game.lastPos.x
+        const dy = e.clientY - this.game.lastPos.y
+        this.game.lastPos.x = e.clientX
+        this.game.lastPos.y = e.clientY
+
+        const dist = Math.hypot(e.clientX - this.game.downPos.x, e.clientY - this.game.downPos.y)
+        if (dist > 6) this.game.dragged = true
+
+        this.game.yaw += dx * 0.004
+        this.game.pitch += dy * 0.004
+        this.game.pitch = MathUtil.clamp(this.game.pitch, -0.25, 0.9)
+      }, {passive: true})
+
+      this.tapArea.addEventListener('pointerup', e => {
+        this.game.isPointerDown = false
+        this.game.updateAim(e.clientX, e.clientY)
+
+        if (this.game.dragged) return
+
+        if (this.game.aimed && this.game.aimed.valid) {
+          this.game.tryRemove(this.game.aimed)
+          this.hideTutorial()
+        }
+      }, {passive: true})
+
+      this.tapArea.addEventListener('pointercancel', () => {
+        this.game.isPointerDown = false
+        this.game.aimed = null
+        this.game.setPathLine(null, null, false)
+        this.game.recomputeValidity()
+        this.game.applyHighlights(null)
+      }, {passive: true})
+    }
+  }
+
+
+  // ============
+  // Boot
+  // ============
+  const CUBE_SIZE = 4 // <- set 5 => 5x5x5 full cube (no empty cells)
+  const SPACING = 1.05
+
+  const game = new Game({cubeSize: CUBE_SIZE, spacing: SPACING})
+  game.mount(document.getElementById('wrap'))
+  game.buildLevel()
+
+  new InputController({
+    game,
+    tapArea: document.getElementById('tapArea'),
+    fingerEl: document.getElementById('finger'),
+    ctaEl: document.getElementById('cta'),
+  })
+
+  function loop(now) {
+    requestAnimationFrame(loop)
+    game.update(now)
+  }
+
+  requestAnimationFrame(loop)
+
+  // Prime aim
+  setTimeout(() => {
+    const rect = game.renderer.domElement.getBoundingClientRect()
+    game.updateAim(rect.left + rect.width * 0.52, rect.top + rect.height * 0.58)
+  }, 140)
+</script>
+</body>
+</html>
